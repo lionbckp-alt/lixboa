@@ -1,0 +1,47 @@
+# LIXBOA — mantém o projeto do Supabase (plano grátis) ativo.
+# Roda todo dia às 09:17 (horário de Brasília) e também pelo botão "Run workflow".
+# Precisa de 2 segredos no repositório (Settings > Secrets and variables > Actions):
+#   SUPABASE_URL       (o mesmo do local.properties)
+#   SUPABASE_ANON_KEY  (a chave anon, a mesma do local.properties — nunca a service_role)
+name: Manter Supabase ativo
+
+on:
+  schedule:
+    - cron: "17 12 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  batimento:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Chamar o banco (lixboa_heartbeat)
+        env:
+          URL: ${{ secrets.SUPABASE_URL }}
+          KEY: ${{ secrets.SUPABASE_ANON_KEY }}
+        run: |
+          for tentativa in 1 2 3; do
+            codigo=$(curl -s -o resposta.txt -w "%{http_code}" -X POST "$URL/rest/v1/rpc/lixboa_heartbeat" \
+              -H "apikey: $KEY" -H "Authorization: Bearer $KEY" -H "Content-Type: application/json" -d '{}')
+            echo "Tentativa $tentativa: HTTP $codigo $(cat resposta.txt)"
+            if [ "$codigo" = "200" ]; then exit 0; fi
+            sleep 30
+          done
+          echo "O Supabase não respondeu. Veja se o projeto está pausado no painel." && exit 1
+
+      # O GitHub desliga robôs agendados de repositórios sem nenhuma mudança por 60 dias.
+      # No dia 1 de cada mês, grava a data num arquivo para o repositório continuar "vivo".
+      - uses: actions/checkout@v4
+        if: ${{ github.event_name == 'schedule' }}
+      - name: Registrar o mês (dia 1)
+        if: ${{ github.event_name == 'schedule' }}
+        run: |
+          if [ "$(date -u +%d)" = "01" ]; then
+            date -u +"%Y-%m-%d %H:%M UTC" > ultimo-batimento.txt
+            git config user.name "lixboa-robo"
+            git config user.email "lixboa-robo@users.noreply.github.com"
+            git add ultimo-batimento.txt
+            git commit -m "Batimento mensal" && git push
+          fi
